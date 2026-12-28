@@ -1,6 +1,13 @@
 # Pickle2D
 
-Pickle2D is a hobby open-source project made with C++.
+Pickle2D is a hobby open-source **2D physics library** written in C++.
+
+---
+
+## Requirements
+
+- **CMake 3.20 or newer**
+- A C++ compiler with **C++17 support or newer**
 
 ---
 
@@ -51,7 +58,7 @@ If you're using a different build system, you can integrate the source files man
 
 ## How to Build the Project
 
-Make sure you have CMake and a compatible C++ compiler installed.
+Make sure you have CMake 3.20 or newer and a C++17-compatible compiler installed.
 
 To configure and build the project using CMake:
 
@@ -72,21 +79,11 @@ cmake --build build-release --config Release
 The demo executable will be generated in the corresponding build directory.
 
 ---
-
 ## Project Structure
 
-### Source Code
-
-The `src` folder contains the actual physics library source code.
-
-### Demo
-
-The `demo` folder contains a demo of what the project looks like, which you can check out for reference.
-
-### Thirdparty
-
-The `thirdparty` folder contains the external libraries used in the project demo.
-
-### Assets
-
-The `assets` folder contains shaders made for rendering physics objects in the `demo` folder.
+| Folder | Description |
+|--------|-------------|
+| `src` | The actual physics library source code |
+| `demo` | A demo application showcasing the physics library |
+| `thirdparty` | The external libraries used by the demo |
+| `assets` | Shaders and other resources used by the demo application |
