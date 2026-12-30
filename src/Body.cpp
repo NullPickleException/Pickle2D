@@ -314,7 +314,10 @@ BodyId BodyStorage::CreateBody(BodyDefinition definition)
 
     // Collision
     shapes[index] = std::move(definition.shape);
-    aabbs[index] = AABB{};
+
+    aabbs[index] = shapes[index]->ComputeAABB(
+        positions[index],
+        rotations[index]);
     collisionLayers[index] = 0;
 
     // Configuration

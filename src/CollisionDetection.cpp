@@ -293,7 +293,11 @@ bool CollisionDetection::IsCollidingPolygonWithPolygon(const BodyStorage &bodies
     return true;
 }
 
-bool CollisionDetection::IsCollidingCapsuleWithCapsule(const BodyStorage &bodies, BodyId a, BodyId b, std::vector<ContactManifold> &contacts)
+bool CollisionDetection::IsCollidingCapsuleWithCapsule(
+    const BodyStorage &bodies,
+    BodyId a,
+    BodyId b,
+    std::vector<ContactManifold> &contacts)
 {
     if (!bodies.IsValid(a) || !bodies.IsValid(b))
         return false;
@@ -301,143 +305,269 @@ bool CollisionDetection::IsCollidingCapsuleWithCapsule(const BodyStorage &bodies
     uint32_t capsuleAIndex = a.index;
     uint32_t capsuleBIndex = b.index;
 
-    CapsuleShape *capsuleA = static_cast<CapsuleShape *>(bodies.shapes[capsuleAIndex].get());
-    CapsuleShape *capsuleB = static_cast<CapsuleShape *>(bodies.shapes[capsuleBIndex].get());
+    CapsuleShape *capsuleA =
+        static_cast<CapsuleShape *>(bodies.shapes[capsuleAIndex].get());
+
+    CapsuleShape *capsuleB =
+        static_cast<CapsuleShape *>(bodies.shapes[capsuleBIndex].get());
 
     if (!capsuleA || !capsuleB)
         return false;
 
-    const Vec2 &capsuleAPosition = bodies.positions[capsuleAIndex];
-    const Vec2 &capsuleBPosition = bodies.positions[capsuleBIndex];
-
-    float capsuleAAngle = bodies.rotations[capsuleAIndex];
-    float capsuleBAngle = bodies.rotations[capsuleBIndex];
+    const Vec2 &positionA = bodies.positions[capsuleAIndex];
+    const Vec2 &positionB = bodies.positions[capsuleBIndex];
 
     //---------------------------------------------------------
     // Find Center Line Endpoints
     //---------------------------------------------------------
-    Vec2 capsuleAUpDir = Vec2(0.0f, 1.0f).Rotate(capsuleAAngle);
-    Vec2 capsuleBUpDir = Vec2(0.0f, 1.0f).Rotate(capsuleBAngle);
+    Vec2 directionA = Vec2(0.0f, 1.0f).Rotate(bodies.rotations[capsuleAIndex]);
+    Vec2 directionB = Vec2(0.0f, 1.0f).Rotate(bodies.rotations[capsuleBIndex]);
 
-    Vec2 capsuleAStart = capsuleAPosition - capsuleAUpDir * (capsuleA->height * 0.5f);
-    Vec2 capsuleAEnd = capsuleAPosition + capsuleAUpDir * (capsuleA->height * 0.5f);
-    Vec2 capsuleBStart = capsuleBPosition - capsuleBUpDir * (capsuleB->height * 0.5f);
-    Vec2 capsuleBEnd = capsuleBPosition + capsuleBUpDir * (capsuleB->height * 0.5f);
+    Vec2 startA = positionA - directionA * (capsuleA->height * 0.5f);
+    Vec2 endA   = positionA + directionA * (capsuleA->height * 0.5f);
 
-    //---------------------------------------------------------
-    // Find Closest Points Between Center Lines
-    //---------------------------------------------------------
-    Vec2 capsuleADirection = capsuleAEnd - capsuleAStart;
-    Vec2 capsuleBDirection = capsuleBEnd - capsuleBStart;
-    Vec2 positionDifference = capsuleAStart - capsuleBStart;
+    Vec2 startB = positionB - directionB * (capsuleB->height * 0.5f);
+    Vec2 endB   = positionB + directionB * (capsuleB->height * 0.5f);
 
-    float capsuleALengthSquared = capsuleADirection.Dot(capsuleADirection);
-    float directionDotProduct = capsuleADirection.Dot(capsuleBDirection);
-    float capsuleBLengthSquared = capsuleBDirection.Dot(capsuleBDirection);
-    float offsetDotA = capsuleADirection.Dot(positionDifference);
-    float offsetDotB = capsuleBDirection.Dot(positionDifference);
+    Vec2 segmentA = endA - startA;
+    Vec2 segmentB = endB - startB;
 
-    float capsuleAParameter = 0.0f;
-    float capsuleBParameter = 0.0f;
+    float lengthA = segmentA.MagnitudeSquared();
+    float lengthB = segmentB.MagnitudeSquared();
 
     const float epsilon = 1e-8f;
+    const float radiusSum = capsuleA->radius + capsuleB->radius;
 
-    if (capsuleALengthSquared <= epsilon && capsuleBLengthSquared <= epsilon)
+    //---------------------------------------------------------
+    // Two Contact Points for Nearly Parallel Capsules
+    //---------------------------------------------------------
+    if (lengthA > epsilon && lengthB > epsilon)
     {
-        capsuleAParameter = 0.0f;
-        capsuleBParameter = 0.0f;
+        Vec2 tangentA = segmentA / std::sqrt(lengthA);
+        Vec2 tangentB = segmentB / std::sqrt(lengthB);
+
+        float alignment = std::abs(tangentA.Dot(tangentB));
+
+        if (alignment >= 0.98f)
+        {
+            // Use capsule A's direction as the common tangent.
+            Vec2 tangent = tangentA;
+
+            // Project both center lines onto the common tangent.
+            float aStart = startA.Dot(tangent);
+            float aEnd = endA.Dot(tangent);
+
+            float bStart = startB.Dot(tangent);
+            float bEnd = endB.Dot(tangent);
+
+            float overlapMin = std::max(
+                std::min(aStart, aEnd),
+                std::min(bStart, bEnd));
+
+            float overlapMax = std::min(
+                std::max(aStart, aEnd),
+                std::max(bStart, bEnd));
+
+            if (overlapMax > overlapMin + epsilon)
+            {
+                // Find points on each center line at a given projection.
+                auto FindPointAtProjection = [](
+                    const Vec2 &start,
+                    const Vec2 &segment,
+                    float segmentLengthSquared,
+                    const Vec2 &projectionAxis,
+                    float projection) -> Vec2
+                {
+                    float startProjection = start.Dot(projectionAxis);
+                    float segmentProjection = segment.Dot(projectionAxis);
+
+                    float t = (projection - startProjection) / segmentProjection;
+
+                    return start + segment * t;
+                };
+
+                Vec2 aPointStart = FindPointAtProjection(
+                    startA, segmentA, lengthA, tangent, overlapMin);
+
+                Vec2 bPointStart = FindPointAtProjection(
+                    startB, segmentB, lengthB, tangent, overlapMin);
+
+                Vec2 aPointEnd = FindPointAtProjection(
+                    startA, segmentA, lengthA, tangent, overlapMax);
+
+                Vec2 bPointEnd = FindPointAtProjection(
+                    startB, segmentB, lengthB, tangent, overlapMax);
+
+                // Use the average separation to determine the normal.
+                Vec2 separation =
+                    ((bPointStart - aPointStart) +
+                     (bPointEnd - aPointEnd)) * 0.5f;
+
+                Vec2 normal;
+
+                float separationSquared = separation.MagnitudeSquared();
+
+                if (separationSquared > epsilon)
+                {
+                    normal = separation / std::sqrt(separationSquared);
+                }
+                else
+                {
+                    normal = tangent.Perpendicular();
+
+                    if (normal.Dot(positionB - positionA) < 0.0f)
+                        normal = -normal;
+
+                    // Deterministic fallback for coincident centers.
+                    if (normal.x < 0.0f ||
+                        (normal.x == 0.0f && normal.y < 0.0f))
+                    {
+                        normal = -normal;
+                    }
+                }
+
+                float distanceStart = (bPointStart - aPointStart).Magnitude();
+                float distanceEnd = (bPointEnd - aPointEnd).Magnitude();
+
+                if (distanceStart <= radiusSum && distanceEnd <= radiusSum)
+                {
+                    ContactManifold manifold;
+                    manifold.a = a;
+                    manifold.b = b;
+                    manifold.collisionNormal = normal;
+
+                    Vec2 surfaceAStart = aPointStart + normal * capsuleA->radius;
+                    Vec2 surfaceBStart = bPointStart - normal * capsuleB->radius;
+
+                    manifold.contactPoints[0].position =
+                        (surfaceAStart + surfaceBStart) * 0.5f;
+
+                    manifold.contactPoints[0].penetrationDepth =
+                        std::max(0.0f, radiusSum - distanceStart);
+
+                    Vec2 surfaceAEnd = aPointEnd + normal * capsuleA->radius;
+                    Vec2 surfaceBEnd = bPointEnd - normal * capsuleB->radius;
+
+                    manifold.contactPoints[1].position =
+                        (surfaceAEnd + surfaceBEnd) * 0.5f;
+
+                    manifold.contactPoints[1].penetrationDepth =
+                        std::max(0.0f, radiusSum - distanceEnd);
+
+                    manifold.contactCount = 2;
+
+                    contacts.push_back(manifold);
+                    return true;
+                }
+            }
+        }
     }
-    else if (capsuleALengthSquared <= epsilon)
+
+    //---------------------------------------------------------
+    // Closest Points Between Center Lines
+    //---------------------------------------------------------
+    Vec2 offset = startA - startB;
+
+    float dotAB = segmentA.Dot(segmentB);
+    float dotOffsetA = segmentA.Dot(offset);
+    float dotOffsetB = segmentB.Dot(offset);
+
+    float parameterA = 0.0f;
+    float parameterB = 0.0f;
+
+    if (lengthA <= epsilon && lengthB <= epsilon)
     {
-        capsuleAParameter = 0.0f;
-        capsuleBParameter = std::clamp(offsetDotB / capsuleBLengthSquared, 0.0f, 1.0f);
+        parameterA = 0.0f;
+        parameterB = 0.0f;
     }
-    else if (capsuleBLengthSquared <= epsilon)
+    else if (lengthA <= epsilon)
     {
-        capsuleBParameter = 0.0f;
-        capsuleAParameter = std::clamp(-offsetDotA / capsuleALengthSquared, 0.0f, 1.0f);
+        parameterB = std::clamp(dotOffsetB / lengthB, 0.0f, 1.0f);
+    }
+    else if (lengthB <= epsilon)
+    {
+        parameterA = std::clamp(-dotOffsetA / lengthA, 0.0f, 1.0f);
     }
     else
     {
-        float denominator = capsuleALengthSquared * capsuleBLengthSquared - directionDotProduct * directionDotProduct;
+        float denominator = lengthA * lengthB - dotAB * dotAB;
 
         if (denominator > epsilon)
-            capsuleAParameter = std::clamp((directionDotProduct * offsetDotB - capsuleBLengthSquared * offsetDotA) / denominator, 0.0f, 1.0f);
-
-        capsuleBParameter = (directionDotProduct * capsuleAParameter + offsetDotB) / capsuleBLengthSquared;
-
-        if (capsuleBParameter < 0.0f)
         {
-            capsuleBParameter = 0.0f;
-            capsuleAParameter = std::clamp(-offsetDotA / capsuleALengthSquared, 0.0f, 1.0f);
+            parameterA = std::clamp(
+                (dotAB * dotOffsetB - lengthB * dotOffsetA) / denominator,
+                0.0f,
+                1.0f);
         }
-        else if (capsuleBParameter > 1.0f)
+
+        parameterB = (dotAB * parameterA + dotOffsetB) / lengthB;
+
+        if (parameterB < 0.0f)
         {
-            capsuleBParameter = 1.0f;
-            capsuleAParameter = std::clamp((directionDotProduct - offsetDotA) / capsuleALengthSquared, 0.0f, 1.0f);
+            parameterB = 0.0f;
+            parameterA = std::clamp(-dotOffsetA / lengthA, 0.0f, 1.0f);
+        }
+        else if (parameterB > 1.0f)
+        {
+            parameterB = 1.0f;
+            parameterA = std::clamp(
+                (dotAB - dotOffsetA) / lengthA,
+                0.0f,
+                1.0f);
         }
     }
 
-    Vec2 closestPointA = capsuleAStart + capsuleADirection * capsuleAParameter;
-    Vec2 closestPointB = capsuleBStart + capsuleBDirection * capsuleBParameter;
+    Vec2 closestA = startA + segmentA * parameterA;
+    Vec2 closestB = startB + segmentB * parameterB;
 
     //---------------------------------------------------------
     // Distance Test
     //---------------------------------------------------------
-    float radiusSum = capsuleA->radius + capsuleB->radius;
-    Vec2 normal = closestPointB - closestPointA;
+    Vec2 normal = closestB - closestA;
 
     float distanceSquared = normal.MagnitudeSquared();
 
     if (distanceSquared > radiusSum * radiusSum)
         return false;
 
+    float distance = std::sqrt(distanceSquared);
+
     //---------------------------------------------------------
     // Calculate Contact Normal
     //---------------------------------------------------------
-    float distance = std::sqrt(distanceSquared);
-
     if (distance > epsilon)
     {
         normal /= distance;
     }
     else
     {
-        if (capsuleALengthSquared > capsuleBLengthSquared && capsuleALengthSquared > epsilon)
-            normal = capsuleADirection.Perpendicular().Normalized();
-        else if (capsuleBLengthSquared > epsilon)
-            normal = capsuleBDirection.Perpendicular().Normalized();
+        if (lengthA > lengthB && lengthA > epsilon)
+            normal = segmentA.Perpendicular().Normalized();
+        else if (lengthB > epsilon)
+            normal = segmentB.Perpendicular().Normalized();
         else
             normal = Vec2(1.0f, 0.0f);
 
-        if (normal.Dot(capsuleBPosition - capsuleAPosition) < 0.0f)
+        if (normal.Dot(positionB - positionA) < 0.0f)
             normal = -normal;
     }
 
     //---------------------------------------------------------
     // Calculate Contact Information
     //---------------------------------------------------------
-    float penetrationDepth = radiusSum - distance;
+    Vec2 surfaceA = closestA + normal * capsuleA->radius;
+    Vec2 surfaceB = closestB - normal * capsuleB->radius;
 
-    Vec2 surfaceA = closestPointA + normal * capsuleA->radius;
-    Vec2 surfaceB = closestPointB - normal * capsuleB->radius;
+    ContactManifold manifold;
+    manifold.a = a;
+    manifold.b = b;
+    manifold.collisionNormal = normal;
 
-    ContactPoint contactPoint;
-    contactPoint.position = (surfaceA + surfaceB) * 0.5f;
-    contactPoint.penetrationDepth = penetrationDepth;
+    manifold.contactPoints[0].position = (surfaceA + surfaceB) * 0.5f;
+    manifold.contactPoints[0].penetrationDepth = radiusSum - distance;
+    manifold.contactCount = 1;
 
-    //---------------------------------------------------------
-    // Fill Contact Manifold
-    //---------------------------------------------------------
-    ContactManifold contactManifold;
-
-    contactManifold.a = a;
-    contactManifold.b = b;
-    contactManifold.collisionNormal = normal;
-    contactManifold.contactPoints[0] = contactPoint;
-    contactManifold.contactCount = 1;
-
-    contacts.push_back(contactManifold);
+    contacts.push_back(manifold);
 
     return true;
 }
@@ -675,7 +805,6 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
     BodyId polygon,
     BodyId capsule,
     std::vector<ContactManifold> &contacts)
-
 {
     if (!bodies.IsValid(polygon) || !bodies.IsValid(capsule))
         return false;
@@ -683,11 +812,16 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
     uint32_t polygonIndex = polygon.index;
     uint32_t capsuleIndex = capsule.index;
 
-    PolygonShape *polygonShape = static_cast<PolygonShape *>(bodies.shapes[polygonIndex].get());
-    CapsuleShape *capsuleShape = static_cast<CapsuleShape *>(bodies.shapes[capsuleIndex].get());
+    PolygonShape *polygonShape =
+        static_cast<PolygonShape *>(bodies.shapes[polygonIndex].get());
+
+    CapsuleShape *capsuleShape =
+        static_cast<CapsuleShape *>(bodies.shapes[capsuleIndex].get());
 
     if (!polygonShape || !capsuleShape)
         return false;
+
+    const float epsilon = 1e-8f;
 
     Vec2 polygonPosition = bodies.positions[polygonIndex];
     float polygonRotation = bodies.rotations[polygonIndex];
@@ -699,8 +833,6 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
 
     if (localVertices.size() < 3)
         return false;
-
-    const float epsilon = 1e-8f;
 
     //---------------------------------------------------------
     // Find Polygon World Vertices
@@ -716,8 +848,11 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
     //---------------------------------------------------------
     Vec2 capsuleUpDirection = Vec2(0.0f, 1.0f).Rotate(capsuleRotation);
 
-    Vec2 capsuleStart = capsulePosition - capsuleUpDirection * (capsuleShape->height * 0.5f);
-    Vec2 capsuleEnd = capsulePosition + capsuleUpDirection * (capsuleShape->height * 0.5f);
+    Vec2 capsuleStart =
+        capsulePosition - capsuleUpDirection * (capsuleShape->height * 0.5f);
+
+    Vec2 capsuleEnd =
+        capsulePosition + capsuleUpDirection * (capsuleShape->height * 0.5f);
 
     Vec2 capsuleDirection = capsuleEnd - capsuleStart;
 
@@ -731,7 +866,9 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
         if (capsuleLengthSquared <= epsilon)
             return capsuleStart;
 
-        float parameter = (point - capsuleStart).Dot(capsuleDirection) / capsuleLengthSquared;
+        float parameter =
+            (point - capsuleStart).Dot(capsuleDirection) / capsuleLengthSquared;
+
         parameter = std::clamp(parameter, 0.0f, 1.0f);
 
         return capsuleStart + capsuleDirection * parameter;
@@ -748,12 +885,15 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
 
     for (uint32_t i = 0; i < polygonWorldVertices.size(); i++)
     {
-        Vec2 edge = polygonWorldVertices[(i + 1) % polygonWorldVertices.size()] - polygonWorldVertices[i];
+        Vec2 edge =
+            polygonWorldVertices[(i + 1) % polygonWorldVertices.size()] -
+            polygonWorldVertices[i];
 
         if (edge.MagnitudeSquared() <= epsilon)
             continue;
 
-        polygonNormals.push_back(edge.Perpendicular());
+        // Important: SAT axes must be normalized.
+        polygonNormals.push_back(edge.Perpendicular().Normalized());
     }
 
     //---------------------------------------------------------
@@ -777,17 +917,17 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
     // Separating Axis Theorem
     //---------------------------------------------------------
     float minimumPenetration = std::numeric_limits<float>::max();
+
     Vec2 collisionNormal(0.0f, 0.0f);
 
-    auto TestAxes = [&](const std::vector<Vec2> &normals) -> bool
+    bool referenceIsPolygon = false;
+
+    auto TestAxes = [&](const std::vector<Vec2> &normals, bool axesBelongToPolygon) -> bool
     {
         for (const Vec2 &axis : normals)
         {
             float polygonMin = std::numeric_limits<float>::max();
             float polygonMax = std::numeric_limits<float>::lowest();
-
-            float capsuleMin = std::numeric_limits<float>::max();
-            float capsuleMax = std::numeric_limits<float>::lowest();
 
             //---------------------------------------------
             // Project Polygon
@@ -806,8 +946,11 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
             float startProjection = capsuleStart.Dot(axis);
             float endProjection = capsuleEnd.Dot(axis);
 
-            capsuleMin = std::min(startProjection, endProjection) - capsuleShape->radius;
-            capsuleMax = std::max(startProjection, endProjection) + capsuleShape->radius;
+            float capsuleMin =
+                std::min(startProjection, endProjection) - capsuleShape->radius;
+
+            float capsuleMax =
+                std::max(startProjection, endProjection) + capsuleShape->radius;
 
             //---------------------------------------------
             // Check Separation
@@ -827,6 +970,9 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
             {
                 minimumPenetration = penetration;
 
+                referenceIsPolygon = axesBelongToPolygon;
+
+                // Normal always points from polygon toward capsule.
                 if (positiveOverlap < negativeOverlap)
                     collisionNormal = axis;
                 else
@@ -837,39 +983,14 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
         return true;
     };
 
-    if (!TestAxes(polygonNormals))
+    if (!TestAxes(polygonNormals, true))
         return false;
 
-    if (!TestAxes(capsuleNormals))
+    if (!TestAxes(capsuleNormals, false))
         return false;
 
-    //---------------------------------------------------------
-    // Find Polygon Support Point
-    //---------------------------------------------------------
-    Vec2 polygonSupportPoint(0.0f, 0.0f);
-
-    float maximumProjection = std::numeric_limits<float>::lowest();
-
-    for (const Vec2 &vertex : polygonWorldVertices)
-    {
-        float projection = vertex.Dot(collisionNormal);
-
-        if (projection > maximumProjection)
-        {
-            maximumProjection = projection;
-            polygonSupportPoint = vertex;
-        }
-    }
-
-    //---------------------------------------------------------
-    // Find Capsule Support Point
-    //---------------------------------------------------------
-    Vec2 capsuleSupportPoint =
-        capsuleStart.Dot(collisionNormal) < capsuleEnd.Dot(collisionNormal)
-            ? capsuleStart
-            : capsuleEnd;
-
-    capsuleSupportPoint -= collisionNormal * capsuleShape->radius;
+    if (collisionNormal.MagnitudeSquared() <= epsilon)
+        return false;
 
     //---------------------------------------------------------
     // Create Contact Manifold
@@ -879,12 +1000,204 @@ bool CollisionDetection::IsCollidingPolygonWithCapsule(
     contactManifold.a = polygon;
     contactManifold.b = capsule;
     contactManifold.collisionNormal = collisionNormal;
-    contactManifold.contactCount = 1;
+    contactManifold.contactCount = 0;
 
-    contactManifold.contactPoints[0].position =
-        (polygonSupportPoint + capsuleSupportPoint) * 0.5f;
+    //---------------------------------------------------------
+    // Polygon Face Reference
+    //---------------------------------------------------------
+    if (referenceIsPolygon)
+    {
+        //-----------------------------------------------------
+        // Find Polygon Face Most Aligned With Collision Normal
+        //-----------------------------------------------------
+        Vec2 polygonCenter(0.0f, 0.0f);
 
-    contactManifold.contactPoints[0].penetrationDepth = minimumPenetration;
+        for (const Vec2 &vertex : polygonWorldVertices)
+            polygonCenter = polygonCenter + vertex;
+
+        polygonCenter *= 1.0f / static_cast<float>(polygonWorldVertices.size());
+
+        uint32_t referenceFaceIndex = 0;
+        float maximumAlignment = std::numeric_limits<float>::lowest();
+
+        Vec2 referenceNormal(0.0f, 0.0f);
+
+        for (uint32_t i = 0; i < polygonWorldVertices.size(); i++)
+        {
+            Vec2 faceStart = polygonWorldVertices[i];
+            Vec2 faceEnd =
+                polygonWorldVertices[(i + 1) % polygonWorldVertices.size()];
+
+            Vec2 edge = faceEnd - faceStart;
+
+            if (edge.MagnitudeSquared() <= epsilon)
+                continue;
+
+            Vec2 normal = Vec2(edge.y, -edge.x).Normalized();
+
+            // Make the normal point outward, regardless of winding order.
+            if (normal.Dot((faceStart + faceEnd) * 0.5f - polygonCenter) < 0.0f)
+                normal = -normal;
+
+            float alignment = normal.Dot(collisionNormal);
+
+            if (alignment > maximumAlignment)
+            {
+                maximumAlignment = alignment;
+                referenceFaceIndex = i;
+                referenceNormal = normal;
+            }
+        }
+
+        //-----------------------------------------------------
+        // Reference Face
+        //-----------------------------------------------------
+        Vec2 referenceStart = polygonWorldVertices[referenceFaceIndex];
+
+        Vec2 referenceEnd =
+            polygonWorldVertices[(referenceFaceIndex + 1) % polygonWorldVertices.size()];
+
+        Vec2 referenceEdge = referenceEnd - referenceStart;
+
+        float referenceEdgeLength = referenceEdge.Magnitude();
+
+        if (referenceEdgeLength <= epsilon)
+            return false;
+
+        Vec2 referenceTangent = referenceEdge / referenceEdgeLength;
+
+        //-----------------------------------------------------
+        // Clip Capsule Center Line Against Reference Face
+        //-----------------------------------------------------
+        float startProjection =
+            (capsuleStart - referenceStart).Dot(referenceTangent);
+
+        float endProjection =
+            (capsuleEnd - referenceStart).Dot(referenceTangent);
+
+        float projectionDifference = endProjection - startProjection;
+
+        float tMin = 0.0f;
+        float tMax = 1.0f;
+
+        if (std::abs(projectionDifference) <= epsilon)
+        {
+            if (startProjection < 0.0f ||
+                startProjection > referenceEdgeLength)
+            {
+                return false;
+            }
+        }
+        else
+        {
+            float t1 = (0.0f - startProjection) / projectionDifference;
+            float t2 = (referenceEdgeLength - startProjection) / projectionDifference;
+
+            float enter = std::min(t1, t2);
+            float exit = std::max(t1, t2);
+
+            tMin = std::max(tMin, enter);
+            tMax = std::min(tMax, exit);
+
+            if (tMin > tMax)
+                return false;
+        }
+
+        //-----------------------------------------------------
+        // Generate Contact Points
+        //-----------------------------------------------------
+        Vec2 clippedStart =
+            capsuleStart + capsuleDirection * tMin;
+
+        Vec2 clippedEnd =
+            capsuleStart + capsuleDirection * tMax;
+
+        auto AddContactPoint = [&](const Vec2 &centerLinePoint)
+        {
+            // Signed distance from capsule center line to polygon face.
+            float faceDistance =
+                referenceNormal.Dot(centerLinePoint - referenceStart);
+
+            // Capsule surface facing the polygon.
+            Vec2 capsuleSurfacePoint =
+                centerLinePoint - referenceNormal * capsuleShape->radius;
+
+            float penetrationDepth =
+                capsuleShape->radius - faceDistance;
+
+            if (penetrationDepth < -epsilon)
+                return;
+
+            // Project the capsule center line point onto the polygon face.
+            Vec2 polygonSurfacePoint =
+                centerLinePoint - referenceNormal * faceDistance;
+
+            ContactPoint &contactPoint =
+                contactManifold.contactPoints[contactManifold.contactCount];
+
+            contactPoint.position =
+                (polygonSurfacePoint + capsuleSurfacePoint) * 0.5f;
+
+            contactPoint.penetrationDepth =
+                std::max(0.0f, penetrationDepth);
+
+            contactManifold.contactCount++;
+        };
+
+        AddContactPoint(clippedStart);
+
+        // Avoid creating the same contact twice for a zero-length clipped segment.
+        if ((clippedEnd - clippedStart).MagnitudeSquared() > epsilon &&
+            contactManifold.contactCount < 2)
+        {
+            AddContactPoint(clippedEnd);
+        }
+    }
+    else
+    {
+        //-----------------------------------------------------
+        // Vertex Reference
+        //-----------------------------------------------------
+        // Find the polygon vertex closest to the capsule center line.
+        Vec2 polygonSupportPoint(0.0f, 0.0f);
+        Vec2 capsuleClosestPoint(0.0f, 0.0f);
+
+        float minimumDistanceSquared = std::numeric_limits<float>::max();
+
+        for (const Vec2 &vertex : polygonWorldVertices)
+        {
+            Vec2 closestPoint = FindClosestPointOnCapsule(vertex);
+
+            float distanceSquared =
+                (closestPoint - vertex).MagnitudeSquared();
+
+            if (distanceSquared < minimumDistanceSquared)
+            {
+                minimumDistanceSquared = distanceSquared;
+
+                polygonSupportPoint = vertex;
+                capsuleClosestPoint = closestPoint;
+            }
+        }
+
+        Vec2 capsuleSurfacePoint =
+            capsuleClosestPoint - collisionNormal * capsuleShape->radius;
+
+        ContactPoint &contactPoint = contactManifold.contactPoints[0];
+
+        contactPoint.position =
+            (polygonSupportPoint + capsuleSurfacePoint) * 0.5f;
+
+        contactPoint.penetrationDepth = minimumPenetration;
+
+        contactManifold.contactCount = 1;
+    }
+
+    //---------------------------------------------------------
+    // Validate Contact Manifold
+    //---------------------------------------------------------
+    if (contactManifold.contactCount == 0)
+        return false;
 
     contacts.push_back(contactManifold);
 

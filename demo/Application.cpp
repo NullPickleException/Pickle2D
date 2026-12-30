@@ -72,6 +72,9 @@ constexpr float SPAWN_BOX_HEIGHT = 1.0f * SPAWN_SCALE;
 
 constexpr float SPAWN_CIRCLE_RADIUS = 1.00f * SPAWN_SCALE;
 
+constexpr float SPAWN_CAPSULE_RADIUS = 0.5f * SPAWN_SCALE;
+constexpr float SPAWN_CAPSULE_HEIGHT = 2.0f * SPAWN_SCALE;
+
 constexpr float SPAWN_MASS = 1.0f;
 
 //========================================================================================
@@ -470,12 +473,28 @@ void Application::ProcessInput()
 
     static bool wasLeftPressed = false;
     static bool wasRightPressed = false;
+    static bool wasMiddlePressed = false;
 
     const bool leftPressed =
         glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
 
     const bool rightPressed =
         glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+
+    const bool middlePressed =
+        glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+
+    const bool ctrlPressed =
+        glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS ||
+        glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+
+    //-------------------------------------------------------------------------
+    // Mouse Button Press Events
+    //-------------------------------------------------------------------------
+
+    const bool leftJustPressed = leftPressed && !wasLeftPressed;
+    const bool rightJustPressed = rightPressed && !wasRightPressed;
+    const bool middleJustPressed = middlePressed && !wasMiddlePressed;
 
     //-------------------------------------------------------------------------
     // Convert Mouse Position To World Coordinates
@@ -500,10 +519,37 @@ void Application::ProcessInput()
         const Vec2 spawnPosition(worldPosition.x, worldPosition.y);
 
         //-------------------------------------------------------------------------
+        // Capsule Spawn Input
+        //-------------------------------------------------------------------------
+
+        const bool spawnCapsule =
+            middleJustPressed ||
+            (ctrlPressed && (leftJustPressed || rightJustPressed));
+
+        if (spawnCapsule)
+        {
+            BodyDefinition definition;
+
+            definition.position = spawnPosition;
+            definition.rotation = 0.0f;
+
+            definition.shape = std::make_unique<CapsuleShape>(
+                SPAWN_CAPSULE_RADIUS,
+                SPAWN_CAPSULE_HEIGHT);
+
+            definition.mass = SPAWN_MASS;
+
+            definition.linearDamping = 0.3f;
+            definition.angularDamping = 1.5f;
+
+            world->AddBody(std::move(definition));
+        }
+
+        //-------------------------------------------------------------------------
         // Left Click: Spawn Box
         //-------------------------------------------------------------------------
 
-        if (leftPressed && !wasLeftPressed)
+        else if (leftJustPressed)
         {
             BodyDefinition definition;
 
@@ -526,7 +572,7 @@ void Application::ProcessInput()
         // Right Click: Spawn Circle
         //-------------------------------------------------------------------------
 
-        if (rightPressed && !wasRightPressed)
+        else if (rightJustPressed)
         {
             BodyDefinition definition;
 
@@ -559,6 +605,7 @@ void Application::ProcessInput()
 
     wasLeftPressed = leftPressed;
     wasRightPressed = rightPressed;
+    wasMiddlePressed = middlePressed;
 
     wasCPressed = cPressed;
     wasPPressed = pPressed;
